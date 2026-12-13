@@ -10,7 +10,7 @@
 #
 # Variabili utili: FORCE_KERNEL=1 (ricompila anche se esiste), KERNEL=/percorso/kernel (usa un kernel tuo),
 # REPO_NAME=nome (repo GitHub da creare, default ios-miami), WORK=cartella (default ~/veux),
-# SHIM_SCREEN=0 (niente schermata rossa se il loader riesce), CMDLINE="..." (boot-args tuoi).
+# CONSOLE=1 (log del kernel a schermo al posto dell'interfaccia), SHIM_SCREEN=0 (niente schermata rossa se il loader riesce), CMDLINE="..." (boot-args tuoi).
 # Tutto viene scritto anche in logs/miami-auto.log: se qualcosa fallisce, mandami quel file.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +26,9 @@ trap 'echo; echo "ERRORE nella fase \"$STAGE\" (riga $LINENO). Mandami logs/miam
 
 # Boot-args del primo avvio: touch, batteria, backlight e Bluetooth del veux sono spenti perche' sul miami
 # l'hardware e' diverso (vedi MIAMI.md). rd=ufsroot0 + ufsrw=1: root su userdata (il kernel cerca la LUN da solo).
-CMDLINE=${CMDLINE:-"debug=0xc serial=3 cpus=8 keepsyms=1 -enable_kprintf_spam -noprogress rd=ufsroot0 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin ufsrw=1 rootrw=1 launchd_unsecure_cache=1 wdt=-1 veuxconsole=1 veuxverbose=1 veuxfb_hz=30 veuxtouch=0 veuxbattery=0 veuxbl=0 veuxbt=0"}
+CMDLINE=${CMDLINE:-"debug=0xc serial=3 cpus=8 keepsyms=1 -enable_kprintf_spam -noprogress rd=ufsroot0 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin ufsrw=1 rootrw=1 launchd_unsecure_cache=1 wdt=-1 veuxfb_noconsole=1 veuxfb_hz=30 veuxtouchspi=1 veuxtouchdelay=30 veuxtouchrawx=8640 veuxtouchrawy=19200 veuxbattery=0 veuxbl=0 veuxbt=0"}
+# CONSOLE=1: mostra il log del kernel sullo schermo (serve per leggere le righe "VEUX TOUCH", ma copre l'interfaccia).
+if [ "${CONSOLE:-0}" = 1 ]; then CMDLINE="${CMDLINE/veuxfb_noconsole=1/veuxconsole=1}"; fi
 
 need_cmds="git gh python3 fastboot aarch64-linux-gnu-gcc aarch64-linux-gnu-objcopy cpio gzip"
 
@@ -80,10 +82,13 @@ stage_kernel() {
 	STAGE=kernel
 	local out=ci/veux-kernel/kernel.development.veux.unstripped
 	if [ -n "${KERNEL:-}" ]; then echo "Uso il kernel indicato: $KERNEL"; return 0; fi
-	if [ -f "$out" ] && [ "${FORCE_KERNEL:-0}" != 1 ]; then
-		echo "Kernel gia' presente ($out). FORCE_KERNEL=1 per ricompilare."
+	local phash
+	phash=$(cat xnu/patches/* | sha256sum | cut -d' ' -f1)
+	if [ -f "$out" ] && [ "${FORCE_KERNEL:-0}" != 1 ] && [ "$(cat ci/veux-kernel/.patches-hash 2>/dev/null)" = "$phash" ]; then
+		echo "Kernel gia' presente e aggiornato ($out). FORCE_KERNEL=1 per ricompilare."
 		return 0
 	fi
+	[ -f "$out" ] && echo "Le patch del kernel sono cambiate dall'ultima compilazione: ricompilo."
 	push_repo
 	local repo sha id attempt concl
 	repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
@@ -121,6 +126,16 @@ stage_kernel() {
 	rm -rf ci/veux-kernel
 	gh run download "$id" -R "$repo" -n veux-kernel -D ci/veux-kernel
 	[ -f "$out" ] || { echo "Artifact scaricato ma senza kernel.development.veux.unstripped:"; ls -l ci/veux-kernel; return 1; }
+	echo "$phash" > ci/veux-kernel/.patches-hash
+	# Una patch che non si applica viene saltata con un semplice avviso: la cerco nel log di compilazione.
+	rm -rf ci/build-log
+	if gh run download "$id" -R "$repo" -n xnu-build-log -D ci/build-log >/dev/null 2>&1; then
+		if grep -ihE "skipping patch" ci/build-log/* | head -20 | grep .; then
+			echo "ATTENZIONE: le patch elencate sopra NON sono state applicate (funzioni mancanti nel kernel)."
+		else
+			echo "Tutte le patch applicate."
+		fi
+	fi
 	echo "Kernel scaricato: $out"
 }
 

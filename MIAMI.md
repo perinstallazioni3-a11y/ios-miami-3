@@ -65,11 +65,20 @@ touch raw 8640x19200, CPU kryo con cpufreq-hw `0fd91000`.
 Attenzione: sul miami gpio0/1 sono i pin SPI del touch, quindi i driver del veux che li pilotano come I2C
 (gauge, haptic) li disturberebbero. Per questo il primo avvio li lascia spenti.
 
+## Touch (patch 0061)
+`xnu/patches/0061-miami-touch-spi.patch` aggiunge a `veux_touch.c` il driver del Goodix GT9916S (Berlin D) su SPI,
+pilotato a bit sui GPIO 0-3 (modo 0): alimentazione gpio135/136, reset gpio21, protocollo letto da `goodix_berlin_mmi`
+di Motorola (lettura `0xF1`+indirizzo+3 byte vuoti, scrittura `0xF0`+indirizzo; l'indirizzo degli eventi si legge
+dal blocco IC info a `0x10070`). Boot-args: `veuxtouchspi=1` (attiva), `veuxtouchdelay=30` (secondi di attesa dopo
+l'avvio), `veuxtouchspius=N` (ritardo per mezzo ciclo di clock se il chip non risponde).
+Provato solo contro un chip finto sul PC (`tools/host_spi_test.c`): sul telefono e' ancora da vedere.
+Per leggere le righe `VEUX TOUCH: spi ...` usa `CONSOLE=1 ./tools/miami-auto.sh image`.
+
 ## Boot-args per il primo avvio (solo bring-up)
 ```
-debug=0xc serial=3 cpus=8 keepsyms=1 -enable_kprintf_spam -noprogress rd=ufsroot0 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin ufsrw=1 rootrw=1 launchd_unsecure_cache=1 wdt=-1 veuxconsole=1 veuxverbose=1 veuxfb_hz=30 veuxtouch=0 veuxbattery=0 veuxbl=0 veuxbt=0
+debug=0xc serial=3 cpus=8 keepsyms=1 -enable_kprintf_spam -noprogress rd=ufsroot0 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin ufsrw=1 rootrw=1 launchd_unsecure_cache=1 wdt=-1 veuxfb_noconsole=1 veuxfb_hz=30 veuxtouchspi=1 veuxtouchdelay=30 veuxtouchrawx=8640 veuxtouchrawy=19200 veuxbattery=0 veuxbl=0 veuxbt=0
 ```
-`veuxcpufreq=1` e `veuxtouchrawx=8640 veuxtouchrawy=19200` si aggiungono dopo, quando il resto gira.
+Con `veuxconsole=1` il log del kernel riempie lo schermo e copre l'interfaccia di iOS (diagnosi, non uso).
 
 ## Passi (come README.md, con queste differenze)
 1. Kernel: `gh workflow run xnu.yml` come nel README (le patch sono a livello SoC, per ora invariate).
